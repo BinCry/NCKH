@@ -16,7 +16,7 @@ env:
 jobs:
   staging:
     name: Build, Test, Publish AI Image
-    if: ${{ github.repository == 'kietphan24tg-bit/UIT-SMART-CAMPUS-AI' }}
+    if: ${{ github.repository == 'BinCry/AI-UIT-Smart-Campus' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
