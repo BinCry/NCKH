@@ -33,6 +33,9 @@ logger = logging.getLogger(__name__)
 
 AGENT_HISTORY_LIMIT = 10
 AGENT_HISTORY_MAX_CHARS = 16_000
+DIRECT_READ_CONFIDENCE = 0.95
+SYSTEM_SOURCE_FILE = "Dữ liệu UIT Smart Campus"
+SYSTEM_SOURCE_UNIT = "Hệ thống UIT Smart Campus"
 
 
 class SmartCampusAgent:
@@ -92,6 +95,8 @@ class SmartCampusAgent:
         read_calls = 0
         rag_calls = 0
         rag_citations: list[Citation] = []
+        evidence_citations: list[Citation] = []
+        evidence_confidences: list[float] = []
         seen_fingerprints: set[str] = set()
 
         for _ in range(settings.agent_max_tool_steps):
@@ -134,22 +139,7 @@ class SmartCampusAgent:
                     self._validate_citations(raw_text, len(rag_citations)),
                     settings.agent_max_answer_chars,
                 )
-                citations = self._used_citations(text, rag_citations)
-                if rag_citations and not citations:
-                    return self._simple_answer(
-                        "Mình chưa đủ căn cứ để trả lời chắc chắn vì câu trả lời chưa có trích dẫn hợp lệ.",
-                        trace=[
-                            *trace,
-                            AgentTraceStep(
-                                type="answer",
-                                label="Thiếu trích dẫn evidence",
-                                status="failed",
-                            ),
-                        ],
-                        request_id=request_id,
-                        answer_type="fallback",
-                        fallback_reason="missing_citation",
-                    )
+                citations = self._finalize_evidence_citations(evidence_citations)
                 self._audit(
                     event_type="agent_answer",
                     request_id=request_id,
@@ -161,6 +151,7 @@ class SmartCampusAgent:
                     answer_type="answer",
                     answer=text,
                     citations=citations,
+                    confidence=self._combined_evidence_confidence(evidence_confidences),
                     trace=[*trace, AgentTraceStep(type="answer", label="Đã tổng hợp câu trả lời", status="completed")],
                 )
 
@@ -239,6 +230,13 @@ class SmartCampusAgent:
                             fallback_reason=self._rag_fallback_reason(result),
                         )
                     rag_citations = self._rag_citations(result)
+                    evidence_citations.extend(rag_citations)
+                    confidence = self._result_confidence(result)
+                    if confidence is not None:
+                        evidence_confidences.append(confidence)
+                elif result.ok:
+                    evidence_citations.append(self._tool_evidence_citation(tool))
+                    evidence_confidences.append(DIRECT_READ_CONFIDENCE)
                 trace.append(
                     AgentTraceStep(
                         type="tool",
@@ -607,13 +605,62 @@ class SmartCampusAgent:
         return re.sub(r"\[(\d+)\]", _replace, answer).strip()
 
     @staticmethod
-    def _used_citations(answer: str, citations: list[Citation]) -> list[Citation]:
-        if not citations:
-            return []
-        used_indices = {int(match) for match in re.findall(r"\[(\d+)\]", answer)}
-        if not used_indices:
-            return []
-        return [citation for citation in citations if citation.index in used_indices]
+    def _result_confidence(result: ToolResult) -> float | None:
+        data = result.data if isinstance(result.data, dict) else {}
+        value = data.get("confidence")
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        confidence = float(value)
+        return confidence if 0 < confidence <= 1 else None
+
+    @staticmethod
+    def _tool_evidence_citation(tool: AgentTool) -> Citation:
+        return Citation(
+            source_type="system",
+            source_file=SYSTEM_SOURCE_FILE,
+            source_unit=SYSTEM_SOURCE_UNIT,
+            heading_path=tool.display_name,
+        )
+
+    @staticmethod
+    def _combined_evidence_confidence(confidences: list[float]) -> float | None:
+        return round(min(confidences), 4) if confidences else None
+
+    @staticmethod
+    def _finalize_evidence_citations(citations: list[Citation]) -> list[Citation]:
+        unique: list[Citation] = []
+        seen: set[tuple[str, str, str | None, int | None, int | None]] = set()
+        reserved_indices = {
+            citation.index
+            for citation in citations
+            if isinstance(citation.index, int) and citation.index > 0
+        }
+
+        for citation in citations:
+            key = (
+                citation.source_type,
+                citation.source_file,
+                citation.heading_path,
+                citation.page_start,
+                citation.page_end,
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+            unique.append(citation)
+
+        next_index = 1
+        normalized: list[Citation] = []
+        for citation in unique:
+            index = citation.index if isinstance(citation.index, int) and citation.index > 0 else None
+            if index is None:
+                while next_index in reserved_indices:
+                    next_index += 1
+                index = next_index
+                reserved_indices.add(index)
+                next_index += 1
+            normalized.append(citation.model_copy(update={"index": index}))
+        return normalized
 
     def _build_contents(self, history: list[dict[str, str]], message: str) -> list[types.Content]:
         contents: list[types.Content] = []

@@ -44,6 +44,7 @@ class FakeAgent:
                 reject_path="/agent/proposals/11111111-1111-1111-1111-111111111111/reject",
             ),
             citations=[Citation(index=1, source_file="quy-che.md", heading_path="Dieu 5")],
+            confidence=0.91,
             trace=[
                 AgentTraceStep(type="analysis", label="Da phan tich yeu cau", status="completed"),
                 AgentTraceStep(
@@ -124,6 +125,7 @@ def test_agent_query_and_confirm_routes(monkeypatch):
     assert payload["proposal"]["id"] == "11111111-1111-1111-1111-111111111111"
     assert payload["proposal"]["risk_level"] == "medium"
     assert payload["citations"][0]["source_file"] == "quy-che.md"
+    assert payload["confidence"] == 0.91
     assert payload["trace"] == [
         {"type": "analysis", "label": "Da phan tich yeu cau", "status": "completed", "tool": None},
         {

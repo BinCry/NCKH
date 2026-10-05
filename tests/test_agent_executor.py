@@ -253,6 +253,11 @@ def test_executor_executes_read_tool_and_returns_final_answer(monkeypatch):
 
     assert result.answer_type == "answer"
     assert "Mon 1-3" in result.answer
+    assert result.confidence == 0.95
+    assert len(result.citations) == 1
+    assert result.citations[0].source_type == "system"
+    assert result.citations[0].source_file == "Dữ liệu UIT Smart Campus"
+    assert result.citations[0].heading_path == "get current schedule"
     assert read_tool.calls == 1
     assert len(client.models.calls) == 2
     follow_up_contents = client.models.calls[1]["contents"]
@@ -377,6 +382,7 @@ def test_executor_uses_rag_evidence_and_returns_citations(monkeypatch):
     assert result.citations is not None
     assert len(result.citations) == 1
     assert result.citations[0].index == 1
+    assert result.confidence == 0.91
     assert "[9]" not in result.answer
     assert rag_tool.calls == 1
 
@@ -399,7 +405,7 @@ def test_executor_returns_fallback_when_rag_has_no_evidence(monkeypatch):
     assert len(client.models.calls) == 1
 
 
-def test_executor_falls_back_when_rag_answer_has_no_citation(monkeypatch):
+def test_executor_preserves_rag_evidence_when_model_omits_inline_marker(monkeypatch):
     monkeypatch.setattr("src.agent.executor.settings.agent_model", "gemini-test")
     registry = ToolRegistry()
     rag_tool = RagTool(found=True)
@@ -412,9 +418,9 @@ def test_executor_falls_back_when_rag_answer_has_no_citation(monkeypatch):
     agent = SmartCampusAgent(client=client, registry=registry, proposal_store=FakeStore())
     result = agent.answer_query(user=_user(), message="Dieu kien du thi la gi?")
 
-    assert result.answer_type == "fallback"
-    assert result.fallback_reason == "missing_citation"
-    assert result.citations == []
+    assert result.answer_type == "answer"
+    assert [citation.source_file for citation in result.citations] == ["quy-che.md"]
+    assert result.confidence == 0.91
 
 
 def test_executor_marks_explicit_out_of_scope_as_fallback(monkeypatch):
