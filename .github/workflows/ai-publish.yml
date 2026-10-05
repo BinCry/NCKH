@@ -71,10 +71,6 @@ jobs:
             echo "Missing RENDER_DEPLOY_HOOK_URL or COOLIFY_DEPLOY_WEBHOOK"
             exit 1
           fi
-          if [ -z "$RENDER_DEPLOY_HOOK_URL" ] && [ -n "$COOLIFY_DEPLOY_WEBHOOK" ] && [ -z "$COOLIFY_API_TOKEN" ]; then
-            echo "Missing COOLIFY_API_TOKEN"
-            exit 1
-          fi
         shell: bash
 
       - name: Set up Docker Buildx
@@ -112,13 +108,15 @@ jobs:
       - name: Trigger Coolify deploy
         if: ${{ env.RENDER_DEPLOY_HOOK_URL == '' && env.COOLIFY_DEPLOY_WEBHOOK != '' }}
         run: |
-          if ! curl --fail --show-error --silent --request POST \
-            -H "Authorization: Bearer $COOLIFY_API_TOKEN" \
-            "$COOLIFY_DEPLOY_WEBHOOK"; then
+          if [ -n "$COOLIFY_API_TOKEN" ]; then
+            if curl --fail --show-error --silent --request POST \
+              -H "Authorization: Bearer $COOLIFY_API_TOKEN" \
+              "$COOLIFY_DEPLOY_WEBHOOK"; then
+              exit 0
+            fi
             echo "Bearer-authenticated webhook failed; retrying URL-authenticated webhook"
-            curl --fail --show-error --silent --request POST \
-              "$COOLIFY_DEPLOY_WEBHOOK"
           fi
+          curl --fail --show-error --silent --request POST "$COOLIFY_DEPLOY_WEBHOOK"
         shell: bash
 
       - name: Explain deploy output
